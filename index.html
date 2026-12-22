@@ -392,7 +392,8 @@ body.dark .v5-trap-body, body.theme-dark .v5-trap-body { color:#fecaca; }
 <main>
   <!-- VIEW 1: MANGA READER -->
   <section id="view-reader" class="view active">
-    <div class="guide-bar print-hide"><span>👉 まずはここから：課を1つ読んで、最後のたしかめ問題に答えよう。</span><button class="btn primary small guide-pulse" id="guideStartBtn" type="button">1課から始める</button><button class="btn small stop-speech-btn" id="globalStopBtn" type="button">⏹ 読み上げ停止</button><span id="appVer" style="font-size:.78em;opacity:.75">読み上げ修正版 2026-12-22（2）</span></div>
+    <div class="guide-bar print-hide"><span>👉 まずはここから：課を1つ読んで、最後のたしかめ問題に答えよう。</span><button class="btn primary small guide-pulse" id="guideStartBtn" type="button">1課から始める</button><button class="btn small stop-speech-btn" id="globalStopBtn" type="button">⏹ 読み上げ停止</button><span id="appVer" style="font-size:.78em;opacity:.75">読み上げ修正版 2026-12-22（3）</span><button class="btn small" id="voiceTestBtn" type="button">🔊 音声テスト</button></div>
+    <div id="voiceDiag" class="print-hide" style="display:none;margin:8px 0;padding:10px 12px;border:2px solid #f59e0b;border-radius:10px;background:#fffbeb;color:#111;font-size:.92em;line-height:1.6;white-space:pre-wrap;word-break:break-all"></div>
     <div class="reader-grid">
       <aside class="sidebar">
         <div class="sidebar-head"><span>全36課（中1〜中3）</span><span id="sidebarDoneCount">0/36</span></div>
@@ -1117,8 +1118,8 @@ function speakSegments(segments, onEnd){
   const seq = ++speechSeq;
   const items = [];
   segments.forEach(seg => {
-    const parts = (toScienceSpeech(seg.text).match(/[^。！？]+[。！？]*/g) || []).map(x=>x.trim()).filter(Boolean);
-    parts.forEach((part, pi) => items.push({part, who: seg.who, onStart: pi===0 ? seg.onStart : null}));
+    const part = toScienceSpeech(seg.text).trim();
+    if(part) items.push({part, who: seg.who, onStart: seg.onStart});
   });
   if(!items.length){ if(onEnd) onEnd(); return; }
   let finished = false;
@@ -1126,13 +1127,12 @@ function speakSegments(segments, onEnd){
   const startAll = () => {
     if(seq !== speechSeq) return;
     try{
-      const ja = pickJaVoice();
       liveUtterances = [];
       items.forEach((it, idx) => {
         const u = new SpeechSynthesisUtterance(it.part);
         u.lang = 'ja-JP'; u.rate = speechRate; u.volume = 1;
         u.pitch = it.who==='aoi' ? 1.18 : it.who==='robot' ? 0.92 : 1.0;
-        if(ja) u.voice = ja;
+        // 声は明示指定しない（lang=ja-JP のみに任せる。声指定が無音再生の原因になる端末があるため）
         const segOnStart = it.onStart;
         u.onstart = () => {
           if(seq !== speechSeq) return;
@@ -1161,6 +1161,38 @@ function speakSegments(segments, onEnd){
   if(wait > 0) setTimeout(startAll, wait); else startAll();
 }
 function speakOne(txt, who, onEnd){ speakSegments([{text: txt, who}], onEnd); }
+function voiceTest(){
+  const box = document.getElementById('voiceDiag');
+  const lines = ['【音声テスト診断】読み上げ修正版 2026-12-22（3）'];
+  const render = () => { if(box){ box.style.display='block'; box.textContent = lines.join('\n'); } };
+  if(!('speechSynthesis' in window)){
+    lines.push('speechSynthesis: 対応していません');
+    render(); return;
+  }
+  const ss = window.speechSynthesis;
+  let voices = [];
+  try{ voices = ss.getVoices() || []; }catch(e){}
+  const jaVoices = voices.filter(v=>/^ja/i.test(v.lang||''));
+  lines.push('speechSynthesis: 対応しています');
+  lines.push('声の総数: ' + voices.length + ' ／ 日本語の声: ' + jaVoices.length);
+  lines.push('日本語の声: ' + (jaVoices.map(v=>v.name+'('+v.lang+')').join('、') || 'なし'));
+  lines.push('状態(開始前): speaking=' + ss.speaking + ' pending=' + ss.pending + ' paused=' + ss.paused);
+  lines.push('ブラウザ: ' + navigator.userAgent);
+  render();
+  stopSpeech();
+  const u = new SpeechSynthesisUtterance('テストです。聞こえますか。');
+  u.lang = 'ja-JP'; u.rate = 1; u.pitch = 1; u.volume = 1;
+  // 声は指定しない最小形
+  liveUtterances = [u];
+  u.onstart = () => { lines.push('onstart: 発火（再生開始） speaking=' + ss.speaking); render(); };
+  u.onend = () => { lines.push('onend: 発火（再生終了）'); render(); };
+  u.onerror = (e) => { lines.push('onerror: ' + ((e && e.error) || '不明')); render(); };
+  try{ if(ss.paused) ss.resume(); }catch(e){}
+  ss.speak(u);
+  lines.push('speak() 呼び出し済み。声が聞こえたら成功です。');
+  render();
+  setTimeout(()=>{ lines.push('状態(3秒後): speaking=' + ss.speaking + ' pending=' + ss.pending + ' paused=' + ss.paused); render(); }, 3000);
+}
 
 // ========== ALL 36 TEXTBOOK-SEQUENCED SCIENCE LESSONS ==========
 const LESSONS = [
@@ -2011,6 +2043,7 @@ window.addEventListener('DOMContentLoaded', ()=>{
   document.getElementById('brandHome').addEventListener('click',()=>switchView('reader'));
   const gs=document.getElementById('guideStartBtn'); if(gs) gs.addEventListener('click',()=>{ state.chId=1; state.thIdx=0; switchView('reader'); renderChapterList(); renderChapterStage(); });
   const gst=document.getElementById('globalStopBtn'); if(gst) gst.addEventListener('click',stopSpeech);
+  const vtb=document.getElementById('voiceTestBtn'); if(vtb) vtb.addEventListener('click',voiceTest);
   document.querySelectorAll('#mainTabs .tab-btn').forEach(b=>b.addEventListener('click',()=>{ playSFX('pop'); switchView(b.dataset.view); }));
   document.querySelectorAll('#gradeFilter .gf-btn').forEach(b=>b.addEventListener('click',()=>{ state.filter=b.dataset.gf; document.querySelectorAll('#gradeFilter .gf-btn').forEach(x=>x.classList.toggle('active',x===b)); renderChapterList(); }));
   document.getElementById('udToggle').addEventListener('click',()=>{ state.ud=!state.ud; saveState(); updateHUD(); });
