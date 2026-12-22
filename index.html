@@ -392,7 +392,7 @@ body.dark .v5-trap-body, body.theme-dark .v5-trap-body { color:#fecaca; }
 <main>
   <!-- VIEW 1: MANGA READER -->
   <section id="view-reader" class="view active">
-    <div class="guide-bar print-hide"><span>👉 まずはここから：課を1つ読んで、最後のたしかめ問題に答えよう。</span><button class="btn primary small guide-pulse" id="guideStartBtn" type="button">1課から始める</button><button class="btn small stop-speech-btn" id="globalStopBtn" type="button">⏹ 読み上げ停止</button><span id="appVer" style="font-size:.78em;opacity:.75">読み上げ修正版 2026-12-22（4）</span><button class="btn small" id="voiceTestBtn" type="button">🔊 音声テスト</button><button class="btn small" id="beepTestBtn" type="button">🎵 ビープ音テスト</button><button class="btn small" id="voiceNamedBtn" type="button">🗣 声指定テスト</button></div>
+    <div class="guide-bar print-hide"><span>👉 まずはここから：課を1つ読んで、最後のたしかめ問題に答えよう。</span><button class="btn primary small guide-pulse" id="guideStartBtn" type="button">1課から始める</button><button class="btn small stop-speech-btn" id="globalStopBtn" type="button">⏹ 読み上げ停止</button><span id="appVer" style="font-size:.78em;opacity:.75">読み上げ修正版 2026-12-22（5）</span><button class="btn small" id="voiceTestBtn" type="button">🔊 音声テスト</button><button class="btn small" id="beepTestBtn" type="button">🎵 ビープ音テスト</button><button class="btn small" id="voiceNamedBtn" type="button">🗣 声指定テスト</button></div>
     <div id="voiceDiag" class="print-hide" style="display:none;margin:8px 0;padding:10px 12px;border:2px solid #f59e0b;border-radius:10px;background:#fffbeb;color:#111;font-size:.92em;line-height:1.6;white-space:pre-wrap;word-break:break-all"></div>
     <div class="reader-grid">
       <aside class="sidebar">
@@ -1161,9 +1161,31 @@ function speakSegments(segments, onEnd){
   if(wait > 0) setTimeout(startAll, wait); else startAll();
 }
 function speakOne(txt, who, onEnd){ speakSegments([{text: txt, who}], onEnd); }
+const AUDIO_GUIDE = [
+  '',
+  '【音が聞こえないときの確認手順（iPhone）】',
+  'ビープ音も声も聞こえない場合は、アプリではなくiPhoneの音の出先の問題の可能性が高いです。順に試してください。',
+  '① 画面右上から下へスワイプしてコントロールセンターを開き、右上の音声出力先（AirPlayのマーク）が「iPhone」になっているか確認する。イヤホンやスピーカー名が出ていたら、タップしてiPhoneを選ぶ。',
+  '② コントロールセンターの音量スライダー（縦の棒）を上に上げてから、もう一度ビープ音テストを押す。（音量ボタンは着信音量を変えている場合があります）',
+  '③ Bluetoothをオフにして試す（コントロールセンターのBluetoothマークをタップ）。',
+  '④ 他のアプリで動画や音楽の音が出るか確認する。出なければiPhone全体の音の問題です。',
+  '⑤ Safariを閉じて開き直す。それでもだめならiPhoneを再起動して試す。'
+];
+function appendAudioGuide(lines){ AUDIO_GUIDE.forEach(l=>lines.push(l)); }
+function appendDeviceDiag(lines, render){
+  try{
+    if(navigator.mediaDevices && navigator.mediaDevices.enumerateDevices){
+      navigator.mediaDevices.enumerateDevices().then(devs=>{
+        const outs = devs.filter(d=>d.kind==='audiooutput');
+        lines.push('音声出力デバイス: ' + outs.length + '件' + (outs.length ? '（' + outs.map(d=>d.label||'名前なし').join('、') + '）' : ''));
+        if(render) render();
+      }).catch(e=>{ lines.push('音声出力デバイス: 確認できません（' + e + '）'); if(render) render(); });
+    } else lines.push('音声出力デバイス: このブラウザでは確認できません');
+  }catch(e){ lines.push('音声出力デバイス: 確認できません'); }
+}
 function voiceTest(){
   const box = document.getElementById('voiceDiag');
-  const lines = ['【音声テスト診断】読み上げ修正版 2026-12-22（4）'];
+  const lines = ['【音声テスト診断】読み上げ修正版 2026-12-22（5）'];
   const render = () => { if(box){ box.style.display='block'; box.textContent = lines.join('\n'); } };
   if(!('speechSynthesis' in window)){
     lines.push('speechSynthesis: 対応していません');
@@ -1179,6 +1201,8 @@ function voiceTest(){
   lines.push('状態(開始前): speaking=' + ss.speaking + ' pending=' + ss.pending + ' paused=' + ss.paused);
   lines.push('ブラウザ: ' + navigator.userAgent);
   try{ lines.push('AudioContext: ' + (audioCtx ? audioCtx.state : '未作成（効果音をまだ鳴らしていない）')); }catch(e){ lines.push('AudioContext: 確認できません'); }
+  appendAudioGuide(lines);
+  appendDeviceDiag(lines, render);
   render();
   stopSpeech();
   const u = new SpeechSynthesisUtterance('テストです。聞こえますか。');
@@ -1201,12 +1225,13 @@ function diagBox(lines){
   render(); return render;
 }
 function beepTest(){
-  const lines = ['【ビープ音テスト診断】読み上げ修正版 2026-12-22（4）'];
+  const lines = ['【ビープ音テスト診断】読み上げ修正版 2026-12-22（5）'];
   const render = diagBox(lines);
   try{
     const AC = window.AudioContext || window.webkitAudioContext;
     if(!AC){ lines.push('WebAudio: 対応していません'); render(); return; }
     if(!audioCtx) audioCtx = new AC();
+    try{ audioCtx.onstatechange = ()=>{ lines.push('AudioContext状態変化: ' + audioCtx.state); render(); }; }catch(e){}
     lines.push('AudioContext状態(開始前): ' + audioCtx.state);
     lines.push('サンプルレート: ' + audioCtx.sampleRate + ' ／ 出力チャンネル数: ' + (audioCtx.destination ? audioCtx.destination.maxChannelCount : '不明'));
     render();
@@ -1220,6 +1245,8 @@ function beepTest(){
       o.start(now); o.stop(now + 0.8);
       lines.push('1318Hzのビープ音を0.8秒鳴らしました。聞こえたら、スピーカーと消音は問題ありません。');
       lines.push('AudioContext状態(再生時): ' + audioCtx.state);
+      appendAudioGuide(lines);
+      appendDeviceDiag(lines, render);
       render();
     };
     if(audioCtx.state === 'suspended'){
@@ -1229,7 +1256,7 @@ function beepTest(){
   }catch(e){ lines.push('エラー: ' + e); render(); }
 }
 function voiceTestNamed(){
-  const lines = ['【声指定テスト診断】読み上げ修正版 2026-12-22（4）'];
+  const lines = ['【声指定テスト診断】読み上げ修正版 2026-12-22（5）'];
   const render = diagBox(lines);
   if(!('speechSynthesis' in window)){ lines.push('speechSynthesis: 対応していません'); render(); return; }
   const ss = window.speechSynthesis;
@@ -1240,6 +1267,8 @@ function voiceTestNamed(){
   lines.push('日本語の声: ' + (ja.map(x=>x.name+'('+x.lang+')').join('、') || 'なし'));
   if(!v){ lines.push('指定できる日本語の声がありません'); render(); return; }
   lines.push('指定する声: ' + v.name + '(' + v.lang + ') localService=' + v.localService + ' default=' + v.default);
+  appendAudioGuide(lines);
+  appendDeviceDiag(lines, render);
   render();
   stopSpeech();
   const u = new SpeechSynthesisUtterance('声を指定したテストです。聞こえますか。');
