@@ -392,7 +392,7 @@ body.dark .v5-trap-body, body.theme-dark .v5-trap-body { color:#fecaca; }
 <main>
   <!-- VIEW 1: MANGA READER -->
   <section id="view-reader" class="view active">
-    <div class="guide-bar print-hide"><span>👉 まずはここから：課を1つ読んで、最後のたしかめ問題に答えよう。</span><button class="btn primary small guide-pulse" id="guideStartBtn" type="button">1課から始める</button><button class="btn small stop-speech-btn" id="globalStopBtn" type="button">⏹ 読み上げ停止</button><span id="appVer" style="font-size:.78em;opacity:.75">読み上げ修正版 2026-12-22（3）</span><button class="btn small" id="voiceTestBtn" type="button">🔊 音声テスト</button></div>
+    <div class="guide-bar print-hide"><span>👉 まずはここから：課を1つ読んで、最後のたしかめ問題に答えよう。</span><button class="btn primary small guide-pulse" id="guideStartBtn" type="button">1課から始める</button><button class="btn small stop-speech-btn" id="globalStopBtn" type="button">⏹ 読み上げ停止</button><span id="appVer" style="font-size:.78em;opacity:.75">読み上げ修正版 2026-12-22（4）</span><button class="btn small" id="voiceTestBtn" type="button">🔊 音声テスト</button><button class="btn small" id="beepTestBtn" type="button">🎵 ビープ音テスト</button><button class="btn small" id="voiceNamedBtn" type="button">🗣 声指定テスト</button></div>
     <div id="voiceDiag" class="print-hide" style="display:none;margin:8px 0;padding:10px 12px;border:2px solid #f59e0b;border-radius:10px;background:#fffbeb;color:#111;font-size:.92em;line-height:1.6;white-space:pre-wrap;word-break:break-all"></div>
     <div class="reader-grid">
       <aside class="sidebar">
@@ -1163,7 +1163,7 @@ function speakSegments(segments, onEnd){
 function speakOne(txt, who, onEnd){ speakSegments([{text: txt, who}], onEnd); }
 function voiceTest(){
   const box = document.getElementById('voiceDiag');
-  const lines = ['【音声テスト診断】読み上げ修正版 2026-12-22（3）'];
+  const lines = ['【音声テスト診断】読み上げ修正版 2026-12-22（4）'];
   const render = () => { if(box){ box.style.display='block'; box.textContent = lines.join('\n'); } };
   if(!('speechSynthesis' in window)){
     lines.push('speechSynthesis: 対応していません');
@@ -1178,6 +1178,7 @@ function voiceTest(){
   lines.push('日本語の声: ' + (jaVoices.map(v=>v.name+'('+v.lang+')').join('、') || 'なし'));
   lines.push('状態(開始前): speaking=' + ss.speaking + ' pending=' + ss.pending + ' paused=' + ss.paused);
   lines.push('ブラウザ: ' + navigator.userAgent);
+  try{ lines.push('AudioContext: ' + (audioCtx ? audioCtx.state : '未作成（効果音をまだ鳴らしていない）')); }catch(e){ lines.push('AudioContext: 確認できません'); }
   render();
   stopSpeech();
   const u = new SpeechSynthesisUtterance('テストです。聞こえますか。');
@@ -1192,6 +1193,66 @@ function voiceTest(){
   lines.push('speak() 呼び出し済み。声が聞こえたら成功です。');
   render();
   setTimeout(()=>{ lines.push('状態(3秒後): speaking=' + ss.speaking + ' pending=' + ss.pending + ' paused=' + ss.paused); render(); }, 3000);
+}
+
+function diagBox(lines){
+  const box = document.getElementById('voiceDiag');
+  const render = () => { if(box){ box.style.display='block'; box.textContent = lines.join('\n'); } };
+  render(); return render;
+}
+function beepTest(){
+  const lines = ['【ビープ音テスト診断】読み上げ修正版 2026-12-22（4）'];
+  const render = diagBox(lines);
+  try{
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if(!AC){ lines.push('WebAudio: 対応していません'); render(); return; }
+    if(!audioCtx) audioCtx = new AC();
+    lines.push('AudioContext状態(開始前): ' + audioCtx.state);
+    lines.push('サンプルレート: ' + audioCtx.sampleRate + ' ／ 出力チャンネル数: ' + (audioCtx.destination ? audioCtx.destination.maxChannelCount : '不明'));
+    render();
+    const play = () => {
+      const now = audioCtx.currentTime;
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = 'sine'; o.frequency.setValueAtTime(1318, now);
+      g.gain.setValueAtTime(0.15, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.8);
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start(now); o.stop(now + 0.8);
+      lines.push('1318Hzのビープ音を0.8秒鳴らしました。聞こえたら、スピーカーと消音は問題ありません。');
+      lines.push('AudioContext状態(再生時): ' + audioCtx.state);
+      render();
+    };
+    if(audioCtx.state === 'suspended'){
+      audioCtx.resume().then(()=>{ lines.push('resume() 完了: ' + audioCtx.state); render(); play(); })
+        .catch(e=>{ lines.push('resume() 失敗: ' + e); render(); play(); });
+    } else play();
+  }catch(e){ lines.push('エラー: ' + e); render(); }
+}
+function voiceTestNamed(){
+  const lines = ['【声指定テスト診断】読み上げ修正版 2026-12-22（4）'];
+  const render = diagBox(lines);
+  if(!('speechSynthesis' in window)){ lines.push('speechSynthesis: 対応していません'); render(); return; }
+  const ss = window.speechSynthesis;
+  let voices = [];
+  try{ voices = ss.getVoices() || []; }catch(e){}
+  const ja = voices.filter(v=>/^ja/i.test(v.lang||''));
+  const v = ja.find(x=>/Kyoko/i.test(x.name||'')) || ja[0] || null;
+  lines.push('日本語の声: ' + (ja.map(x=>x.name+'('+x.lang+')').join('、') || 'なし'));
+  if(!v){ lines.push('指定できる日本語の声がありません'); render(); return; }
+  lines.push('指定する声: ' + v.name + '(' + v.lang + ') localService=' + v.localService + ' default=' + v.default);
+  render();
+  stopSpeech();
+  const u = new SpeechSynthesisUtterance('声を指定したテストです。聞こえますか。');
+  try{ u.voice = v; }catch(e){ lines.push('声の指定でエラー: ' + e); }
+  u.lang = v.lang || 'ja-JP'; u.rate = 1; u.pitch = 1; u.volume = 1;
+  liveUtterances = [u];
+  u.onstart = () => { lines.push('onstart: 発火（再生開始） speaking=' + ss.speaking); render(); };
+  u.onend = () => { lines.push('onend: 発火（再生終了）'); render(); };
+  u.onerror = (e) => { lines.push('onerror: ' + ((e && e.error) || '不明')); render(); };
+  try{ if(ss.paused) ss.resume(); }catch(e){}
+  ss.speak(u);
+  lines.push('speak() 呼び出し済み。声が聞こえたら成功です。');
+  render();
 }
 
 // ========== ALL 36 TEXTBOOK-SEQUENCED SCIENCE LESSONS ==========
@@ -2044,6 +2105,8 @@ window.addEventListener('DOMContentLoaded', ()=>{
   const gs=document.getElementById('guideStartBtn'); if(gs) gs.addEventListener('click',()=>{ state.chId=1; state.thIdx=0; switchView('reader'); renderChapterList(); renderChapterStage(); });
   const gst=document.getElementById('globalStopBtn'); if(gst) gst.addEventListener('click',stopSpeech);
   const vtb=document.getElementById('voiceTestBtn'); if(vtb) vtb.addEventListener('click',voiceTest);
+  const btb=document.getElementById('beepTestBtn'); if(btb) btb.addEventListener('click',beepTest);
+  const vnb=document.getElementById('voiceNamedBtn'); if(vnb) vnb.addEventListener('click',voiceTestNamed);
   document.querySelectorAll('#mainTabs .tab-btn').forEach(b=>b.addEventListener('click',()=>{ playSFX('pop'); switchView(b.dataset.view); }));
   document.querySelectorAll('#gradeFilter .gf-btn').forEach(b=>b.addEventListener('click',()=>{ state.filter=b.dataset.gf; document.querySelectorAll('#gradeFilter .gf-btn').forEach(x=>x.classList.toggle('active',x===b)); renderChapterList(); }));
   document.getElementById('udToggle').addEventListener('click',()=>{ state.ud=!state.ud; saveState(); updateHUD(); });
