@@ -1078,29 +1078,52 @@ function fmtSci(h){
 }
 function fracHtml(a,b){ return `<span class="frac"><span>${a}</span><span>${b}</span></span>`; }
 
-let speakingActive = false, speechRate = 1.0, speechSeq = 0;
+let speakingActive = false, speechRate = 1.0, speechSeq = 0, lastCancelAt = 0, jaVoice = null;
+function pickJaVoice(){
+  try{
+    const vs = window.speechSynthesis.getVoices() || [];
+    jaVoice = vs.find(v=>/^ja[-_]JP/i.test(v.lang||'')) || vs.find(v=>/^ja/i.test(v.lang||'')) || jaVoice;
+  }catch(e){}
+  return jaVoice;
+}
+if('speechSynthesis' in window){
+  pickJaVoice();
+  try{ window.speechSynthesis.addEventListener('voiceschanged', pickJaVoice); }
+  catch(e){ try{ window.speechSynthesis.onvoiceschanged = pickJaVoice; }catch(e2){} }
+}
 function stopSpeech(){
   speakingActive = false; speechSeq++;
-  try{ window.speechSynthesis.cancel(); }catch(e){}
+  try{
+    const ss = window.speechSynthesis;
+    // 何も読んでいないときは cancel しない（直後の speak が iPhone で無音になるのを防ぐ）
+    if(ss && (ss.speaking || ss.pending)){ lastCancelAt = Date.now(); ss.cancel(); }
+  }catch(e){}
   document.querySelectorAll('.comic-panel.speaking').forEach(x=>x.classList.remove('speaking'));
   document.querySelectorAll('.say-btn.active').forEach(x=>x.classList.remove('active'));
 }
 function speakOne(txt, who, onEnd){
-  if(!('speechSynthesis' in window)){ if(onEnd) onEnd(); return; }
+  if(!('speechSynthesis' in window)){ showToast('お使いのブラウザは音声読み上げに対応していません'); if(onEnd) onEnd(); return; }
   const seq = ++speechSeq;
-  const parts = toScienceSpeech(txt).split(/(?<=[。！？])/).map(x=>x.trim()).filter(Boolean);
+  const parts = (toScienceSpeech(txt).match(/[^。！？]+[。！？]*/g) || []).map(x=>x.trim()).filter(Boolean);
+  if(!parts.length){ if(onEnd) onEnd(); return; }
   let i = 0;
   const next = () => {
     if(seq !== speechSeq) return;
     if(i >= parts.length){ if(onEnd) onEnd(); return; }
+    // cancel 直後は少し待ってから話す（cancel→即speak の無音対策）
+    const wait = lastCancelAt ? 250 - (Date.now() - lastCancelAt) : 0;
+    if(wait > 0){ setTimeout(next, wait); return; }
     try{
       const u = new SpeechSynthesisUtterance(parts[i++]);
-      u.lang = 'ja-JP'; u.rate = speechRate;
+      u.lang = 'ja-JP'; u.rate = speechRate; u.volume = 1;
       u.pitch = who==='aoi' ? 1.18 : who==='robot' ? 0.92 : 1.0;
-      const ja = window.speechSynthesis.getVoices().find(v=>v.lang && v.lang.startsWith('ja'));
+      const ja = pickJaVoice();
       if(ja) u.voice = ja;
-      u.onend = () => setTimeout(next, 60);
-      u.onerror = () => setTimeout(next, 60);
+      let advanced = false;
+      const adv = () => { if(advanced) return; advanced = true; setTimeout(next, 60); };
+      u.onend = adv;
+      u.onerror = adv;
+      try{ if(window.speechSynthesis.paused) window.speechSynthesis.resume(); }catch(e){}
       window.speechSynthesis.speak(u);
     }catch(e){ if(onEnd) onEnd(); }
   };
