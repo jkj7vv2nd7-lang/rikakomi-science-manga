@@ -392,7 +392,7 @@ body.dark .v5-trap-body, body.theme-dark .v5-trap-body { color:#fecaca; }
 <main>
   <!-- VIEW 1: MANGA READER -->
   <section id="view-reader" class="view active">
-    <div class="guide-bar print-hide"><span>👉 まずはここから：課を1つ読んで、最後のたしかめ問題に答えよう。</span><button class="btn primary small guide-pulse" id="guideStartBtn" type="button">1課から始める</button><button class="btn small stop-speech-btn" id="globalStopBtn" type="button">⏹ 読み上げ停止</button><span id="appVer" style="font-size:.78em;opacity:.75">読み上げ修正版 2026-12-22（5）</span><button class="btn small" id="voiceTestBtn" type="button">🔊 音声テスト</button><button class="btn small" id="beepTestBtn" type="button">🎵 ビープ音テスト</button><button class="btn small" id="voiceNamedBtn" type="button">🗣 声指定テスト</button></div>
+    <div class="guide-bar print-hide"><span>👉 まずはここから：課を1つ読んで、最後のたしかめ問題に答えよう。</span><button class="btn primary small guide-pulse" id="guideStartBtn" type="button">1課から始める</button><button class="btn small stop-speech-btn" id="globalStopBtn" type="button">⏹ 読み上げ停止</button><span id="appVer" style="font-size:.78em;opacity:.75">読み上げ修正版 2026-12-22（6）</span><button class="btn small" id="voiceTestBtn" type="button">🔊 音声テスト</button><button class="btn small" id="beepTestBtn" type="button">🎵 ビープ音テスト</button><button class="btn small" id="voiceNamedBtn" type="button">🗣 声指定テスト</button></div>
     <div id="voiceDiag" class="print-hide" style="display:none;margin:8px 0;padding:10px 12px;border:2px solid #f59e0b;border-radius:10px;background:#fffbeb;color:#111;font-size:.92em;line-height:1.6;white-space:pre-wrap;word-break:break-all"></div>
     <div class="reader-grid">
       <aside class="sidebar">
@@ -1185,7 +1185,7 @@ function appendDeviceDiag(lines, render){
 }
 function voiceTest(){
   const box = document.getElementById('voiceDiag');
-  const lines = ['【音声テスト診断】読み上げ修正版 2026-12-22（5）'];
+  const lines = ['【音声テスト診断】読み上げ修正版 2026-12-22（6）'];
   const render = () => { if(box){ box.style.display='block'; box.textContent = lines.join('\n'); } };
   if(!('speechSynthesis' in window)){
     lines.push('speechSynthesis: 対応していません');
@@ -1213,7 +1213,8 @@ function voiceTest(){
   u.onend = () => { lines.push('onend: 発火（再生終了）'); render(); };
   u.onerror = (e) => { lines.push('onerror: ' + ((e && e.error) || '不明')); render(); };
   try{ if(ss.paused) ss.resume(); }catch(e){}
-  ss.speak(u);
+  const waitMs = lastCancelAt ? 250 - (Date.now() - lastCancelAt) : 0;
+  if(waitMs > 0) setTimeout(()=>ss.speak(u), waitMs); else ss.speak(u);
   lines.push('speak() 呼び出し済み。声が聞こえたら成功です。');
   render();
   setTimeout(()=>{ lines.push('状態(3秒後): speaking=' + ss.speaking + ' pending=' + ss.pending + ' paused=' + ss.paused); render(); }, 3000);
@@ -1225,12 +1226,12 @@ function diagBox(lines){
   render(); return render;
 }
 function beepTest(){
-  const lines = ['【ビープ音テスト診断】読み上げ修正版 2026-12-22（5）'];
+  const lines = ['【ビープ音テスト診断】読み上げ修正版 2026-12-22（6）'];
   const render = diagBox(lines);
   try{
     const AC = window.AudioContext || window.webkitAudioContext;
     if(!AC){ lines.push('WebAudio: 対応していません'); render(); return; }
-    if(!audioCtx) audioCtx = new AC();
+    ensureAudioCtx();
     try{ audioCtx.onstatechange = ()=>{ lines.push('AudioContext状態変化: ' + audioCtx.state); render(); }; }catch(e){}
     lines.push('AudioContext状態(開始前): ' + audioCtx.state);
     lines.push('サンプルレート: ' + audioCtx.sampleRate + ' ／ 出力チャンネル数: ' + (audioCtx.destination ? audioCtx.destination.maxChannelCount : '不明'));
@@ -1249,14 +1250,22 @@ function beepTest(){
       appendDeviceDiag(lines, render);
       render();
     };
-    if(audioCtx.state === 'suspended'){
-      audioCtx.resume().then(()=>{ lines.push('resume() 完了: ' + audioCtx.state); render(); play(); })
-        .catch(e=>{ lines.push('resume() 失敗: ' + e); render(); play(); });
+    if(audioCtx.state !== 'running'){
+      // 'suspended' だけでなく iPhone の 'interrupted' でも resume する
+      resumeAudioCtx(audioCtx).then(()=>{
+        lines.push('resume() 後: ' + audioCtx.state); render();
+        if(audioCtx.state === 'running') play();
+        else setTimeout(()=>resumeAudioCtx(audioCtx).then(()=>{
+          lines.push('resume() 再試行後: ' + audioCtx.state); render();
+          if(audioCtx.state === 'running') play();
+          else { lines.push('AudioContext がまだ復帰していません。少し待ってもう一度ビープ音テストを押してください。'); appendAudioGuide(lines); render(); }
+        }), 200);
+      });
     } else play();
   }catch(e){ lines.push('エラー: ' + e); render(); }
 }
 function voiceTestNamed(){
-  const lines = ['【声指定テスト診断】読み上げ修正版 2026-12-22（5）'];
+  const lines = ['【声指定テスト診断】読み上げ修正版 2026-12-22（6）'];
   const render = diagBox(lines);
   if(!('speechSynthesis' in window)){ lines.push('speechSynthesis: 対応していません'); render(); return; }
   const ss = window.speechSynthesis;
@@ -1279,7 +1288,8 @@ function voiceTestNamed(){
   u.onend = () => { lines.push('onend: 発火（再生終了）'); render(); };
   u.onerror = (e) => { lines.push('onerror: ' + ((e && e.error) || '不明')); render(); };
   try{ if(ss.paused) ss.resume(); }catch(e){}
-  ss.speak(u);
+  const waitMs = lastCancelAt ? 250 - (Date.now() - lastCancelAt) : 0;
+  if(waitMs > 0) setTimeout(()=>ss.speak(u), waitMs); else ss.speak(u);
   lines.push('speak() 呼び出し済み。声が聞こえたら成功です。');
   render();
 }
@@ -1592,18 +1602,66 @@ try{
 function saveState(){ try{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){} }
 function showToast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'),2200); }
 
+// iPhone では AudioContext が 'interrupted'（電話・Siri等の割り込み）や 'suspended' になることがあり、
+// そのまま音を予約すると無音になる。running でないときは resume してから鳴らし、
+// 次のタップ・キー操作でも復帰を試みる。
 let audioCtx = null;
+function ensureAudioCtx(){
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if(!AC) return null;
+  if(!audioCtx){
+    audioCtx = new AC();
+    try{
+      audioCtx.addEventListener('statechange', ()=>{
+        // 割り込み状態になったら復帰を試みる（失敗したら次のタップで再試行）
+        if(audioCtx.state === 'interrupted') resumeAudioCtx(audioCtx);
+      });
+    }catch(e){}
+    // iOS のアンロック用に無音バッファを1回流す
+    try{
+      const buf = audioCtx.createBuffer(1, 1, 22050);
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf; src.connect(audioCtx.destination); src.start(0);
+    }catch(e){}
+  }
+  return audioCtx;
+}
+function resumeAudioCtx(ctx){
+  if(!ctx || ctx.state === 'running') return Promise.resolve(ctx);
+  try{
+    const p = ctx.resume();
+    return (p && p.then) ? p.then(()=>ctx).catch(()=>ctx) : Promise.resolve(ctx);
+  }catch(e){ return Promise.resolve(ctx); }
+}
+function unlockAudioOnGesture(){
+  if(audioCtx && audioCtx.state !== 'running') resumeAudioCtx(audioCtx);
+}
+['pointerdown','touchend','keydown'].forEach(ev=>{
+  try{ window.addEventListener(ev, unlockAudioOnGesture, {passive:true}); }catch(e){}
+});
 function playSFX(type){
   if(!state.sfx) return;
   try{
-    if(!audioCtx) audioCtx = new (window.AudioContext||window.webkitAudioContext)();
-    if(audioCtx.state==='suspended') audioCtx.resume();
-    const now=audioCtx.currentTime;
-    const tone=(f,st,d,v=0.05)=>{const o=audioCtx.createOscillator(),g=audioCtx.createGain();o.frequency.setValueAtTime(f,now+st);g.gain.setValueAtTime(v,now+st);g.gain.exponentialRampToValueAtTime(0.001,now+st+d);o.connect(g);g.connect(audioCtx.destination);o.start(now+st);o.stop(now+st+d);};
-    if(type==='pop') tone(1318,0,0.07,0.07);
-    else if(type==='ok'){ tone(1568,0,0.1,0.08); tone(2093,0.08,0.18,0.08); }
-    else if(type==='fanfare'){ tone(1318,0,0.1,0.07); tone(1568,0.08,0.1,0.07); tone(1760,0.16,0.12,0.07); tone(2093,0.26,0.28,0.08); }
-    else if(type==='wrong'){ tone(1175,0,0.12,0.07); tone(880,0.1,0.16,0.07); }
+    const ctx = ensureAudioCtx();
+    if(!ctx) return;
+    const schedule = ()=>{
+      const now = ctx.currentTime + 0.01;
+      // 小型スピーカーでも聞こえるよう音量を少し上げる（上限つき）
+      const tone=(f,st,d,v=0.05)=>{const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.setValueAtTime(f,now+st);g.gain.setValueAtTime(Math.min(0.18, v*2),now+st);g.gain.exponentialRampToValueAtTime(0.001,now+st+d);o.connect(g);g.connect(ctx.destination);o.start(now+st);o.stop(now+st+d);};
+      if(type==='pop') tone(1318,0,0.07,0.07);
+      else if(type==='ok'){ tone(1568,0,0.1,0.08); tone(2093,0.08,0.18,0.08); }
+      else if(type==='fanfare'){ tone(1318,0,0.1,0.07); tone(1568,0.08,0.1,0.07); tone(1760,0.16,0.12,0.07); tone(2093,0.26,0.28,0.08); }
+      else if(type==='wrong'){ tone(1175,0,0.12,0.07); tone(880,0.1,0.16,0.07); }
+    };
+    if(ctx.state === 'running') schedule();
+    else{
+      // resume 完了後に予約する。まだ復帰していなければ少し待って1回だけ再試行し、
+      // それでもだめなら鳴らさない（凍った時計に予約すると復帰時に遅れて鳴るため）
+      resumeAudioCtx(ctx).then(()=>{
+        if(ctx.state === 'running') schedule();
+        else setTimeout(()=>resumeAudioCtx(ctx).then(()=>{ if(ctx.state === 'running') schedule(); }), 200);
+      });
+    }
   }catch(e){}
 }
 
@@ -2437,21 +2495,26 @@ window.addEventListener('DOMContentLoaded', () => {
   }
   function playTone(){
     try{
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if(!AC){ showToast('お使いのブラウザは音声合成に対応していません'); return; }
-      const ctx = new AC();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = sndWave ? sndWave.value : 'sine';
-      osc.frequency.value = Number(sndFreq ? sndFreq.value : 440);
-      const vol = (Number(sndAmp ? sndAmp.value : 50) / 100) * (osc.type==='square'?0.12:0.22);
-      const now = ctx.currentTime;
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(Math.max(0.001, vol), now + 0.04);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.8);
-      osc.connect(gain); gain.connect(ctx.destination);
-      osc.start(now); osc.stop(now + 0.82);
-      setTimeout(() => { try{ ctx.close(); }catch(e){} }, 1000);
+      const ctx = ensureAudioCtx();
+      if(!ctx){ showToast('お使いのブラウザは音声合成に対応していません'); return; }
+      const schedule = ()=>{
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = sndWave ? sndWave.value : 'sine';
+        osc.frequency.value = Number(sndFreq ? sndFreq.value : 440);
+        const vol = (Number(sndAmp ? sndAmp.value : 50) / 100) * (osc.type==='square'?0.12:0.22);
+        const now = ctx.currentTime + 0.01;
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(Math.max(0.001, vol), now + 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.8);
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.start(now); osc.stop(now + 0.82);
+      };
+      if(ctx.state === 'running') schedule();
+      else resumeAudioCtx(ctx).then(()=>{
+        if(ctx.state === 'running') schedule();
+        else setTimeout(()=>resumeAudioCtx(ctx).then(()=>{ if(ctx.state === 'running') schedule(); else showToast('音を再生できませんでした。もう一度押してください'); }), 200);
+      });
     }catch(e){ showToast('音を再生できませんでした'); }
   }
   [sndFreq, sndAmp, sndWave].forEach(el => { if(el) el.addEventListener('input', drawSound); if(el) el.addEventListener('change', drawSound); });
