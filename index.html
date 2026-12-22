@@ -392,7 +392,7 @@ body.dark .v5-trap-body, body.theme-dark .v5-trap-body { color:#fecaca; }
 <main>
   <!-- VIEW 1: MANGA READER -->
   <section id="view-reader" class="view active">
-    <div class="guide-bar print-hide"><span>👉 まずはここから：課を1つ読んで、最後のたしかめ問題に答えよう。</span><button class="btn primary small guide-pulse" id="guideStartBtn" type="button">1課から始める</button><button class="btn small stop-speech-btn" id="globalStopBtn" type="button">⏹ 読み上げ停止</button></div>
+    <div class="guide-bar print-hide"><span>👉 まずはここから：課を1つ読んで、最後のたしかめ問題に答えよう。</span><button class="btn primary small guide-pulse" id="guideStartBtn" type="button">1課から始める</button><button class="btn small stop-speech-btn" id="globalStopBtn" type="button">⏹ 読み上げ停止</button><span id="appVer" style="font-size:.78em;opacity:.75">読み上げ修正版 2026-12-22（2）</span></div>
     <div class="reader-grid">
       <aside class="sidebar">
         <div class="sidebar-head"><span>全36課（中1〜中3）</span><span id="sidebarDoneCount">0/36</span></div>
@@ -1079,10 +1079,19 @@ function fmtSci(h){
 function fracHtml(a,b){ return `<span class="frac"><span>${a}</span><span>${b}</span></span>`; }
 
 let speakingActive = false, speechRate = 1.0, speechSeq = 0, lastCancelAt = 0, jaVoice = null;
+let liveUtterances = []; // utterance の参照保持（GCで読み上げが消える対策）
 function pickJaVoice(){
   try{
-    const vs = window.speechSynthesis.getVoices() || [];
-    jaVoice = vs.find(v=>/^ja[-_]JP/i.test(v.lang||'')) || vs.find(v=>/^ja/i.test(v.lang||'')) || jaVoice;
+    const vs = (window.speechSynthesis.getVoices() || []).filter(v=>/^ja/i.test(v.lang||''));
+    if(vs.length){
+      const pref = ['Kyoko','Otoya','Google','Nanami','Keita','Ayumi','Haruka','O-Ren','Siri'];
+      vs.sort((a,b)=>{
+        const ai = pref.findIndex(x=>(a.name||'').includes(x));
+        const bi = pref.findIndex(x=>(b.name||'').includes(x));
+        return (ai===-1?99:ai) - (bi===-1?99:bi);
+      });
+      jaVoice = vs[0];
+    }
   }catch(e){}
   return jaVoice;
 }
@@ -1093,6 +1102,7 @@ if('speechSynthesis' in window){
 }
 function stopSpeech(){
   speakingActive = false; speechSeq++;
+  liveUtterances = [];
   try{
     const ss = window.speechSynthesis;
     // 何も読んでいないときは cancel しない（直後の speak が iPhone で無音になるのを防ぐ）
@@ -1101,34 +1111,56 @@ function stopSpeech(){
   document.querySelectorAll('.comic-panel.speaking').forEach(x=>x.classList.remove('speaking'));
   document.querySelectorAll('.say-btn.active').forEach(x=>x.classList.remove('active'));
 }
-function speakOne(txt, who, onEnd){
+function speakSegments(segments, onEnd){
+  // segments: [{text, who, onStart}] 全文をタップ直後に一括キューする
   if(!('speechSynthesis' in window)){ showToast('お使いのブラウザは音声読み上げに対応していません'); if(onEnd) onEnd(); return; }
   const seq = ++speechSeq;
-  const parts = (toScienceSpeech(txt).match(/[^。！？]+[。！？]*/g) || []).map(x=>x.trim()).filter(Boolean);
-  if(!parts.length){ if(onEnd) onEnd(); return; }
-  let i = 0;
-  const next = () => {
+  const items = [];
+  segments.forEach(seg => {
+    const parts = (toScienceSpeech(seg.text).match(/[^。！？]+[。！？]*/g) || []).map(x=>x.trim()).filter(Boolean);
+    parts.forEach((part, pi) => items.push({part, who: seg.who, onStart: pi===0 ? seg.onStart : null}));
+  });
+  if(!items.length){ if(onEnd) onEnd(); return; }
+  let finished = false;
+  const finish = () => { if(finished || seq !== speechSeq) return; finished = true; if(onEnd) onEnd(); };
+  const startAll = () => {
     if(seq !== speechSeq) return;
-    if(i >= parts.length){ if(onEnd) onEnd(); return; }
-    // cancel 直後は少し待ってから話す（cancel→即speak の無音対策）
-    const wait = lastCancelAt ? 250 - (Date.now() - lastCancelAt) : 0;
-    if(wait > 0){ setTimeout(next, wait); return; }
     try{
-      const u = new SpeechSynthesisUtterance(parts[i++]);
-      u.lang = 'ja-JP'; u.rate = speechRate; u.volume = 1;
-      u.pitch = who==='aoi' ? 1.18 : who==='robot' ? 0.92 : 1.0;
       const ja = pickJaVoice();
-      if(ja) u.voice = ja;
-      let advanced = false;
-      const adv = () => { if(advanced) return; advanced = true; setTimeout(next, 60); };
-      u.onend = adv;
-      u.onerror = adv;
+      liveUtterances = [];
+      items.forEach((it, idx) => {
+        const u = new SpeechSynthesisUtterance(it.part);
+        u.lang = 'ja-JP'; u.rate = speechRate; u.volume = 1;
+        u.pitch = it.who==='aoi' ? 1.18 : it.who==='robot' ? 0.92 : 1.0;
+        if(ja) u.voice = ja;
+        const segOnStart = it.onStart;
+        u.onstart = () => {
+          if(seq !== speechSeq) return;
+          if(idx === 0) showToast('🔊 読み上げ中…');
+          if(segOnStart) segOnStart();
+        };
+        u.onerror = (e) => {
+          const name = e && e.error ? e.error : '';
+          if(name && name !== 'canceled' && name !== 'interrupted' && seq === speechSeq){
+            showToast('読み上げエラー: ' + name);
+          }
+          if(idx === items.length - 1) finish();
+        };
+        if(idx === items.length - 1) u.onend = finish;
+        liveUtterances.push(u);
+      });
       try{ if(window.speechSynthesis.paused) window.speechSynthesis.resume(); }catch(e){}
-      window.speechSynthesis.speak(u);
-    }catch(e){ if(onEnd) onEnd(); }
+      liveUtterances.forEach(u => window.speechSynthesis.speak(u));
+      showToast('🔊 読み上げを開始しました');
+      const totalChars = items.map(x=>x.part).join('').length;
+      const estMs = Math.max(4000, Math.round(totalChars * 320 / (speechRate || 1)) + 4000);
+      setTimeout(finish, estMs);
+    }catch(e){ finish(); }
   };
-  next();
+  const wait = lastCancelAt ? 250 - (Date.now() - lastCancelAt) : 0;
+  if(wait > 0) setTimeout(startAll, wait); else startAll();
 }
+function speakOne(txt, who, onEnd){ speakSegments([{text: txt, who}], onEnd); }
 
 // ========== ALL 36 TEXTBOOK-SEQUENCED SCIENCE LESSONS ==========
 const LESSONS = [
@@ -1502,17 +1534,18 @@ function renderChapterList(){
 }
 
 function playAllPanels(c){
-  stopSpeech(); speakingActive = true; let i = 0;
-  const next = () => {
-    if(!speakingActive || i >= c.panels.length){ stopSpeech(); return; }
-    if(state.theater){ state.thIdx = i; syncTheaterUI(c); }
-    document.querySelectorAll('.comic-panel.speaking').forEach(x=>x.classList.remove('speaking'));
-    const el = document.querySelector(`[data-pidx="${i}"]`);
-    if(el){ el.classList.add('speaking'); try{el.scrollIntoView({behavior:'smooth',block:'nearest'});}catch(e){} }
-    const p = c.panels[i++];
-    speakOne(p.text, p.who, () => setTimeout(next, 240));
-  };
-  next();
+  stopSpeech(); speakingActive = true;
+  const segments = c.panels.map((p, i) => ({
+    text: p.text, who: p.who,
+    onStart: () => {
+      if(!speakingActive) return;
+      if(state.theater){ state.thIdx = i; syncTheaterUI(c); }
+      document.querySelectorAll('.comic-panel.speaking').forEach(x=>x.classList.remove('speaking'));
+      const el = document.querySelector(`[data-pidx="${i}"]`);
+      if(el){ el.classList.add('speaking'); try{el.scrollIntoView({behavior:'smooth',block:'nearest'});}catch(e){} }
+    }
+  }));
+  speakSegments(segments, () => { if(speakingActive) stopSpeech(); });
 }
 function syncTheaterUI(c){
   const g=document.getElementById('comicGrid'); if(!g) return;
